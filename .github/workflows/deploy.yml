@@ -1,0 +1,192 @@
+name: CI/CD Pipeline
+
+on:
+  push:
+    branches:
+      - main
+
+jobs:
+  # ─────────────────────────────────────────────
+  # JOB 1: Build & Test
+  # ─────────────────────────────────────────────
+  build:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 20
+
+      # ── API ──
+      - name: Install API dependencies
+        run: npm ci
+        working-directory: api
+
+      # - name: Lint API
+      #   run: npm run lint
+      #   working-directory: api
+
+      - name: Type check API
+        run: npx tsc --noEmit
+        working-directory: api
+
+      # - name: Run API tests
+      #   run: npm run test -- --passWithNoTests
+      #   working-directory: api
+
+      - name: Generate Prisma client
+        run: npx prisma generate
+        working-directory: api
+
+      - name: Build API
+        run: npm run build
+        working-directory: api
+
+      # ── Frontend ──
+      - name: Install frontend dependencies
+        run: npm ci
+        working-directory: front
+
+      - name: Build frontend
+        # Inject VITE_ env vars from GitHub Secrets at build time
+        env:
+          VITE_API_BASE_URL: ${{ secrets.VITE_API_BASE_URL }}
+          VITE_IAMGE_BASE_URL: ${{ secrets.VITE_IAMGE_BASE_URL }}
+        run: |
+          echo "API URL is set: ${{ secrets.VITE_API_BASE_URL != '' }}"
+          npm run build
+        working-directory: front
+
+      # ── Package only built artifacts (not source/node_modules) ──
+      - name: Package build artifacts
+        run: |
+          tar -czf build.tar.gz \
+            api/dist \
+            api/package.json \
+            api/package-lock.json \
+            api/prisma \
+            front/dist
+
+      - name: Upload artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: build
+          path: build.tar.gz
+
+  # ─────────────────────────────────────────────
+  # JOB 2: Deploy
+  # ─────────────────────────────────────────────
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Download artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: build
+
+      - name: Copy build to EC2
+        uses: appleboy/scp-action@v0.1.7
+        with:
+          host: ${{ secrets.EC2_HOST }}
+          username: ${{ secrets.EC2_USER }}
+          key: ${{ secrets.EC2_SSH_KEY }}
+          source: "build.tar.gz"
+          target: "/tmp"
+
+      - name: Deploy on EC2
+        uses: appleboy/ssh-action@v1.0.3
+        with:
+          host: ${{ secrets.EC2_HOST }}
+          username: ${{ secrets.EC2_USER }}
+          key: ${{ secrets.EC2_SSH_KEY }}
+          script: |
+            set -e  # Exit immediately on any error
+
+            TIMESTAMP=$(date +%Y%m%d%H%M%S)
+            RELEASE_DIR=/var/www/orderflow/releases/$TIMESTAMP
+
+            echo "→ Creating release directory: $RELEASE_DIR"
+            mkdir -p $RELEASE_DIR
+            cd $RELEASE_DIR
+
+            echo "→ Extracting build artifacts"
+            tar -xzf /tmp/build.tar.gz
+
+            echo "→ Symlinking backend .env"
+            ln -s /var/www/orderflow/shared/.env.api api/.env
+
+            echo "→ Installing production API dependencies"
+            cd api
+            npm ci --only=production
+
+            echo "→ Running Prisma migrations"
+            npx prisma migrate deploy
+            # If migration fails, set -e will abort here before symlink swap
+
+            cd $RELEASE_DIR
+
+            echo "→ Switching symlink to new release"
+            ln -sfn $RELEASE_DIR /var/www/orderflow/current
+
+            echo "→ Reloading PM2 processes"
+            pm2 reload orderflow-api --update-env
+            pm2 reload orderflow-frontend --update-env
+
+            echo "→ Running health check"
+            sleep 5  # Give the app time to start
+            HTTP_STATUS=$(curl -s -o /dev/null -w "%{http_code}" http://localhost:3071/api/health)
+
+            if [ "$HTTP_STATUS" != "200" ]; then
+              echo "❌ Health check failed (HTTP $HTTP_STATUS). Rolling back..."
+              PREVIOUS=$(ls -dt /var/www/orderflow/releases/* | sed -n '2p')
+              if [ -n "$PREVIOUS" ]; then
+                ln -sfn $PREVIOUS /var/www/orderflow/current
+                pm2 reload orderflow-api --update-env
+                pm2 reload orderflow-frontend --update-env
+                echo "↩️  Rolled back to: $PREVIOUS"
+              fi
+              exit 1
+            fi
+
+            echo "✅ Health check passed (HTTP $HTTP_STATUS)"
+
+            echo "→ Cleaning up old releases (keeping last 5)"
+            ls -dt /var/www/orderflow/releases/* | tail -n +6 | xargs rm -rf
+
+            echo "✅ Deployment complete: $RELEASE_DIR"
+
+  # ─────────────────────────────────────────────
+  # JOB 3: Notify Slack
+  # ─────────────────────────────────────────────
+  notify:
+    needs: [build, deploy]
+    runs-on: ubuntu-latest
+    if: always()  # Run even if build or deploy failed
+
+    steps:
+      - name: Notify Slack
+        run: |
+          # Use upstream job results (not notify's own status)
+          BUILD_STATUS="${{ needs.build.result }}"
+          DEPLOY_STATUS="${{ needs.deploy.result }}"
+          REPO="${{ github.repository }}"
+          BRANCH="${{ github.ref_name }}"
+          COMMIT="${{ github.sha }}"
+          RUN_ID="${{ github.run_id }}"
+          URL="https://github.com/$REPO/actions/runs/$RUN_ID"
+
+          if [ "$BUILD_STATUS" = "success" ] && [ "$DEPLOY_STATUS" = "success" ]; then
+            MESSAGE="✅ *Deployment Successful*\n*Repo:* $REPO\n*Branch:* $BRANCH\n*Commit:* ${COMMIT:0:7}\n*Details:* $URL"
+          else
+            MESSAGE="❌ *Deployment Failed*\n*Repo:* $REPO\n*Branch:* $BRANCH\n*Build:* $BUILD_STATUS | *Deploy:* $DEPLOY_STATUS\n*Logs:* $URL"
+          fi
+
+          curl -X POST -H 'Content-type: application/json' \
+            --data "{\"text\":\"$MESSAGE\"}" \
+            ${{ secrets.SLACK_WEBHOOK }}

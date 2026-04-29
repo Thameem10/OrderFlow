@@ -1,0 +1,794 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+model Role {
+  id              Int              @id @default(autoincrement())
+  name            String           @unique
+  description     String?
+  isSystem        Boolean          @default(false) @map("is_system")
+  createdAt       DateTime         @default(now()) @map("created_at")
+  updatedAt       DateTime         @updatedAt @map("updated_at")
+  rolePermissions RolePermission[]
+  users           User[]
+
+  @@map("roles")
+}
+
+model Permission {
+  id              Int              @id @default(autoincrement())
+  module          String
+  action          String
+  name            String           @unique
+  description     String?
+  createdAt       DateTime         @default(now()) @map("created_at")
+  rolePermissions RolePermission[]
+
+  @@map("permissions")
+}
+
+model RolePermission {
+  id           Int        @id @default(autoincrement())
+  roleId       Int        @map("role_id")
+  permissionId Int        @map("permission_id")
+  createdAt    DateTime   @default(now()) @map("created_at")
+  permission   Permission @relation(fields: [permissionId], references: [id], onDelete: Cascade)
+  role         Role       @relation(fields: [roleId], references: [id], onDelete: Cascade)
+
+  @@unique([roleId, permissionId])
+  @@map("role_permissions")
+}
+
+model User {
+  id               Int            @id @default(autoincrement())
+  email            String         @unique
+  passwordHash     String         @map("password_hash")
+  name             String
+  roleId           Int            @map("role_id")
+  locationId       Int?           @map("location_id")
+  status           EntityStatus   @default(ACTIVE)
+  lastLoginAt      DateTime?      @map("last_login_at")
+  createdAt        DateTime       @default(now()) @map("created_at")
+  updatedAt        DateTime       @updatedAt @map("updated_at")
+  avatarUrl        String?        @map("avatar_url")
+  bio              String?
+  currency         String?        @default("SGD")
+  dateFormat       String?        @default("DD/MM/YYYY") @map("date_format")
+  language         String?        @default("en")
+  phone            String?        @unique
+  settings         Json?          @default("{}")
+  timezone         String?        @default("Asia/Singapore")
+  twoFactorEnabled Boolean        @default(false) @map("two_factor_enabled")
+  auditLogs        AuditLog[]
+  refreshTokens    RefreshToken[]
+  location         Location?      @relation(fields: [locationId], references: [id])
+  role             Role           @relation(fields: [roleId], references: [id])
+
+  @@map("users")
+}
+
+model RefreshToken {
+  id        Int      @id @default(autoincrement())
+  userId    Int      @map("user_id")
+  token     String
+  expiresAt DateTime @map("expires_at")
+  createdAt DateTime @default(now()) @map("created_at")
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@map("refresh_tokens")
+}
+
+model Location {
+  id                 Int                 @id @default(autoincrement())
+  name               String              @unique
+  pincodes           Json
+  cutoffTime         String              @map("cutoff_time")
+  deliveryWindow     String              @map("delivery_window")
+  deliveryCharges    Json                @map("delivery_charges")
+  createdAt          DateTime            @default(now()) @map("created_at")
+  updatedAt          DateTime            @updatedAt @map("updated_at")
+  code               String              @unique
+  type               String
+  customers          Customer[]
+  orders             Order[]
+  productStocks      ProductStock[]
+  promotionLocations PromotionLocation[]
+  deliveryLocation   PurchaseOrder[]     @relation("PODeliveryLocation")
+  purchaseOrders     PurchaseOrder[]     @relation("POLocation")
+  stockAdjustments   StockAdjustment[]   @relation("SALocation")
+  stockMovements     StockMovement[]
+  users              User[]
+
+  @@map("locations")
+}
+
+model Customer {
+  id                  Int       @id @default(autoincrement())
+  name                String
+  whatsappNo          String    @unique @map("whatsapp_no")
+  email               String?
+  address             String
+  preferredLocationId Int?      @map("preferred_location_id")
+  createdAt           DateTime  @default(now()) @map("created_at")
+  updatedAt           DateTime  @updatedAt @map("updated_at")
+  preferredLocation   Location? @relation(fields: [preferredLocationId], references: [id])
+  orders              Order[]
+  payments            Payment[]
+  refunds             Refund[]
+
+  @@map("customers")
+}
+
+model Category {
+  id                  Int                 @id @default(autoincrement())
+  name                String
+  slug                String              @unique
+  status              EntityStatus        @default(ACTIVE)
+  createdAt           DateTime            @default(now()) @map("created_at")
+  updatedAt           DateTime            @updatedAt @map("updated_at")
+  products            Product[]
+  promotionCategories PromotionCategory[]
+
+  @@map("categories")
+}
+
+model Brand {
+  id              Int              @id @default(autoincrement())
+  name            String
+  logoUrl         String?          @map("logo_url")
+  status          EntityStatus     @default(ACTIVE)
+  createdAt       DateTime         @default(now()) @map("created_at")
+  updatedAt       DateTime         @updatedAt @map("updated_at")
+  slug            String           @unique
+  products        Product[]
+  promotionBrands PromotionBrand[]
+
+  @@map("brands")
+}
+
+model Product {
+  id                Int                @id @default(autoincrement())
+  name              String
+  sku               String             @unique
+  categoryId        Int                @map("category_id")
+  brandId           Int                @map("brand_id")
+  weight            Float
+  basePrice         Float              @map("base_price")
+  promoPrice        Float?             @map("promo_price")
+  hotSelling        Boolean            @default(false) @map("hot_selling")
+  status            EntityStatus       @default(ACTIVE)
+  imageUrl          String?            @map("image_url")
+  createdAt         DateTime           @default(now()) @map("created_at")
+  updatedAt         DateTime           @updatedAt @map("updated_at")
+  aliases           String[]           @default([]) @map("aliases")
+  quantity          Int                @default(0)
+  transQuantity     Int                @default(0) @map("trans_quantity")
+  cartItems         CartItem[]
+  orderItems        OrderItem[]
+  productStocks     ProductStock[]
+  productUoms       ProductUom[]
+  brand             Brand              @relation(fields: [brandId], references: [id])
+  category          Category           @relation(fields: [categoryId], references: [id])
+  promotionProducts PromotionProduct[]
+  stockMovements    StockMovement[]
+
+  @@map("products")
+}
+
+model ProductUom {
+  id        Int      @id @default(autoincrement())
+  productId Int      @map("product_id")
+  uom       UOM
+  uomType   UOMType  @map("uom_type")
+  createdAt DateTime @default(now()) @map("created_at")
+  updatedAt DateTime @updatedAt @map("updated_at")
+  product   Product  @relation(fields: [productId], references: [id], onDelete: Cascade)
+
+  @@unique([productId, uom, uomType])
+  @@map("product_uoms")
+}
+
+model ProductStock {
+  id            Int      @id @default(autoincrement())
+  productId     Int      @map("product_id")
+  locationId    Int      @map("location_id")
+  quantity      Int      @default(0)
+  createdAt     DateTime @default(now()) @map("created_at")
+  updatedAt     DateTime @updatedAt @map("updated_at")
+  transQuantity Int      @default(0) @map("trans_quantity")
+  location      Location @relation(fields: [locationId], references: [id], onDelete: Cascade)
+  product       Product  @relation(fields: [productId], references: [id], onDelete: Cascade)
+
+  @@unique([productId, locationId])
+  @@map("product_stocks")
+}
+
+model Order {
+  id              Int                 @id @default(autoincrement())
+  customerId      Int                 @map("customer_id")
+  locationId      Int?                @map("location_id")
+  deliveryAddress String?             @map("delivery_address")
+  customerName    String              @map("customer_name")
+  whatsappNo      String              @map("whatsapp_no")
+  totalWeight     Float               @map("total_weight")
+  subtotal        Float
+  deliveryFee     Float               @map("delivery_fee")
+  grandTotal      Float               @map("grand_total")
+  paymentMode     PaymentMode         @map("payment_mode")
+  state           OrderState
+  createdAt       DateTime            @default(now()) @map("created_at")
+  updatedAt       DateTime            @updatedAt @map("updated_at")
+  deliveryPincode String?             @map("delivery_pincode")
+  deliveryType    String?             @map("delivery_type")
+  discountAmount  Float               @default(0) @map("discount_amount")
+  promotionId     Int?                @map("promotion_id")
+  pickupSlotId    Int?                @map("pickup_slot_id")
+  paymentIntentId String?             @map("payment_intent_id")
+  items           OrderItem[]
+  stateHistory    OrderStateHistory[]
+  customer        Customer            @relation(fields: [customerId], references: [id])
+  location        Location?           @relation(fields: [locationId], references: [id])
+  pickupSlot      PickupSlot?         @relation(fields: [pickupSlotId], references: [id])
+  payment         Payment?
+  refunds         Refund[]
+
+  @@map("orders")
+}
+
+model OrderItem {
+  id                Int      @id @default(autoincrement())
+  orderId           Int      @map("order_id")
+  productId         Int      @map("product_id")
+  productName       String   @map("product_name")
+  quantity          Int
+  unitPrice         Float    @map("unit_price")
+  subtotal          Float
+  createdAt         DateTime @default(now()) @map("created_at")
+  discountAmount    Float    @default(0) @map("discount_amount")
+  originalUnitPrice Float?   @map("original_unit_price")
+  order             Order    @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  product           Product  @relation(fields: [productId], references: [id])
+
+  @@map("order_items")
+}
+
+model OrderStateHistory {
+  id        Int        @id @default(autoincrement())
+  orderId   Int        @map("order_id")
+  state     OrderState
+  timestamp DateTime
+  actor     String?
+  createdAt DateTime   @default(now()) @map("created_at")
+  order     Order      @relation(fields: [orderId], references: [id], onDelete: Cascade)
+
+  @@map("order_state_history")
+}
+
+model Payment {
+  id            Int           @id @default(autoincrement())
+  orderId       Int           @unique @map("order_id")
+  customerId    Int           @map("customer_id")
+  customerName  String?       @map("customer_name")
+  amount        Float
+  mode          PaymentMode
+  transactionId String        @map("transaction_id")
+  status        PaymentStatus
+  settledAt     DateTime?     @map("settled_at")
+  createdAt     DateTime      @default(now()) @map("created_at")
+  customer      Customer      @relation(fields: [customerId], references: [id])
+  order         Order         @relation(fields: [orderId], references: [id])
+
+  @@map("payments")
+}
+
+model Settlement {
+  id          Int              @id @default(autoincrement())
+  date        DateTime         @unique @db.Date
+  ordersCount Int              @map("orders_count")
+  grossAmount Float            @map("gross_amount")
+  fees        Float
+  netAmount   Float            @map("net_amount")
+  status      SettlementStatus
+  createdAt   DateTime         @default(now()) @map("created_at")
+  updatedAt   DateTime         @updatedAt @map("updated_at")
+
+  @@map("settlements")
+}
+
+model Refund {
+  id          Int          @id @default(autoincrement())
+  orderId     Int          @map("order_id")
+  customerId  Int          @map("customer_id")
+  amount      Float
+  reason      String
+  type        RefundType
+  status      RefundStatus
+  initiatedBy String       @map("initiated_by")
+  createdAt   DateTime     @default(now()) @map("created_at")
+  customer    Customer     @relation(fields: [customerId], references: [id])
+  order       Order        @relation(fields: [orderId], references: [id])
+
+  @@map("refunds")
+}
+
+model Promotion {
+  id                Int                    @id @default(autoincrement())
+  name              String
+  description       String?
+  type              PromotionType
+  status            PromotionStatus
+  applicability     PromotionApplicability
+  discountValue     Float?                 @map("discount_value")
+  minOrderAmount    Float?                 @map("min_order_amount")
+  maxDiscountAmount Float?                 @map("max_discount_amount")
+  validFrom         DateTime               @map("valid_from")
+  validUntil        DateTime               @map("valid_until")
+  usageLimit        Int?                   @map("usage_limit")
+  usageCount        Int                    @default(0) @map("usage_count")
+  createdAt         DateTime               @default(now()) @map("created_at")
+  updatedAt         DateTime               @updatedAt @map("updated_at")
+  code              String                 @unique
+  brands            PromotionBrand[]
+  categories        PromotionCategory[]
+  locations         PromotionLocation[]
+  products          PromotionProduct[]
+
+  @@map("promotions")
+}
+
+model PromotionProduct {
+  id          Int       @id @default(autoincrement())
+  promotionId Int       @map("promotion_id")
+  productId   Int       @map("product_id")
+  createdAt   DateTime  @default(now()) @map("created_at")
+  product     Product   @relation(fields: [productId], references: [id], onDelete: Cascade)
+  promotion   Promotion @relation(fields: [promotionId], references: [id], onDelete: Cascade)
+
+  @@unique([promotionId, productId])
+  @@map("promotion_products")
+}
+
+model PromotionCategory {
+  id          Int       @id @default(autoincrement())
+  promotionId Int       @map("promotion_id")
+  categoryId  Int       @map("category_id")
+  createdAt   DateTime  @default(now()) @map("created_at")
+  category    Category  @relation(fields: [categoryId], references: [id], onDelete: Cascade)
+  promotion   Promotion @relation(fields: [promotionId], references: [id], onDelete: Cascade)
+
+  @@unique([promotionId, categoryId])
+  @@map("promotion_categories")
+}
+
+model PromotionBrand {
+  id          Int       @id @default(autoincrement())
+  promotionId Int       @map("promotion_id")
+  brandId     Int       @map("brand_id")
+  createdAt   DateTime  @default(now()) @map("created_at")
+  brand       Brand     @relation(fields: [brandId], references: [id], onDelete: Cascade)
+  promotion   Promotion @relation(fields: [promotionId], references: [id], onDelete: Cascade)
+
+  @@unique([promotionId, brandId])
+  @@map("promotion_brands")
+}
+
+model PromotionLocation {
+  id          Int       @id @default(autoincrement())
+  promotionId Int       @map("promotion_id")
+  locationId  Int       @map("location_id")
+  createdAt   DateTime  @default(now()) @map("created_at")
+  location    Location  @relation(fields: [locationId], references: [id], onDelete: Cascade)
+  promotion   Promotion @relation(fields: [promotionId], references: [id], onDelete: Cascade)
+
+  @@unique([promotionId, locationId])
+  @@map("promotion_locations")
+}
+
+model Vendor {
+  id             Int             @id @default(autoincrement())
+  code           String          @unique
+  name           String
+  phone          String
+  address        String
+  remarks        String?
+  createdAt      DateTime        @default(now()) @map("created_at")
+  updatedAt      DateTime        @updatedAt @map("updated_at")
+  country        String
+  email          String
+  gstType        GstType         @default(NONE) @map("gst_type")
+  status         EntityStatus    @default(ACTIVE)
+  zipCode        String          @map("zip_code")
+  purchaseOrders PurchaseOrder[]
+
+  @@map("vendors")
+}
+
+model PurchaseOrder {
+  id                 Int                 @id @default(autoincrement())
+  tranNo             String              @unique @map("tran_no")
+  tranDate           DateTime            @map("tran_date") @db.Date
+  deliveryDate       DateTime            @map("delivery_date") @db.Date
+  referenceNo        String?             @map("reference_no")
+  currencyCode       String              @map("currency_code")
+  conversionRate     Float               @map("conversion_rate")
+  taxClass           String              @map("tax_class")
+  vendorId           Int                 @map("vendor_id")
+  locationId         Int?                @map("location_id")
+  deliveryLocationId Int?                @map("delivery_location_id")
+  createdAt          DateTime            @default(now()) @map("created_at")
+  updatedAt          DateTime            @updatedAt @map("updated_at")
+  status             POStatus            @default(OPEN)
+  items              PurchaseOrderItem[]
+  deliveryLocation   Location?           @relation("PODeliveryLocation", fields: [deliveryLocationId], references: [id])
+  location           Location?           @relation("POLocation", fields: [locationId], references: [id])
+  vendor             Vendor              @relation(fields: [vendorId], references: [id])
+
+  @@map("purchase_orders")
+}
+
+model PurchaseOrderItem {
+  id              Int           @id @default(autoincrement())
+  purchaseOrderId Int           @map("purchase_order_id")
+  sku             String
+  productName     String        @map("product_name")
+  description     String?
+  uom             String
+  uomType         UOMType       @map("uom_type")
+  quantity        Int
+  focQuantity     Int           @default(0) @map("foc_quantity")
+  unitCost        Float         @map("unit_cost")
+  discount        Float         @default(0)
+  sellingPrice    Float         @map("selling_price")
+  qoh             Int
+  netPrice        Float         @map("net_price")
+  total           Float
+  createdAt       DateTime      @default(now()) @map("created_at")
+  purchaseOrder   PurchaseOrder @relation(fields: [purchaseOrderId], references: [id], onDelete: Cascade)
+
+  @@map("purchase_order_items")
+}
+
+model StockAdjustment {
+  id         Int                   @id @default(autoincrement())
+  tranNo     String                @unique @map("tran_no")
+  tranDate   DateTime              @map("tran_date") @db.Date
+  type       StockAdjustmentType
+  locationId Int?                  @map("location_id")
+  status     SAStatus              @default(OPEN)
+  createdAt  DateTime              @default(now()) @map("created_at")
+  updatedAt  DateTime              @updatedAt @map("updated_at")
+  items      StockAdjustmentItem[]
+  location   Location?             @relation("SALocation", fields: [locationId], references: [id])
+
+  @@map("stock_adjustments")
+}
+
+model StockAdjustmentItem {
+  id                Int             @id @default(autoincrement())
+  stockAdjustmentId Int             @map("stock_adjustment_id")
+  sku               String
+  productName       String          @map("product_name")
+  quantity          Int
+  qoh               Int
+  createdAt         DateTime        @default(now()) @map("created_at")
+  stockAdjustment   StockAdjustment @relation(fields: [stockAdjustmentId], references: [id], onDelete: Cascade)
+
+  @@map("stock_adjustment_items")
+}
+
+model AuditLog {
+  id         Int      @id @default(autoincrement())
+  actorId    Int      @map("actor_id")
+  actorName  String   @map("actor_name")
+  roleName   String   @map("role_name")
+  actionType String   @map("action_type")
+  entityId   Int      @map("entity_id")
+  details    String
+  ipAddress  String   @map("ip_address")
+  createdAt  DateTime @default(now()) @map("created_at")
+  actor      User     @relation(fields: [actorId], references: [id], onDelete: Cascade)
+
+  @@map("audit_logs")
+}
+
+model CompanySettings {
+  id                        Int      @id @default(autoincrement())
+  companyName               String   @map("company_name")
+  companyLogoUrl            String?  @map("company_logo_url")
+  addressLine1              String   @map("address_line1")
+  addressLine2              String?  @map("address_line2")
+  city                      String
+  state                     String
+  postalCode                String   @map("postal_code")
+  country                   String
+  gstNumber                 String?  @map("gst_number")
+  phone                     String?
+  email                     String?
+  website                   String?
+  currency                  String   @default("SGD")
+  timezone                  String   @default("Asia/Singapore")
+  updatedAt                 DateTime @updatedAt @map("updated_at")
+  adminAlertEmail           String?  @map("admin_alert_email")
+  defaultDeliveryFee        Float    @default(3.50) @map("default_delivery_fee")
+  emailDeliveryUpdate       Boolean  @default(true) @map("email_delivery_update")
+  emailOrderConfirmation    Boolean  @default(true) @map("email_order_confirmation")
+  emailRefundNotification   Boolean  @default(true) @map("email_refund_notification")
+  freeDeliveryThreshold     Float    @default(80) @map("free_delivery_threshold")
+  lowStockAlertEnabled      Boolean  @default(true) @map("low_stock_alert_enabled")
+  lowStockThreshold         Int      @default(10) @map("low_stock_threshold")
+  maxDeliveryDistanceKm     Float    @default(20) @map("max_delivery_distance_km")
+  smsDeliveryUpdate         Boolean  @default(false) @map("sms_delivery_update")
+  smsOrderConfirmation      Boolean  @default(false) @map("sms_order_confirmation")
+  defaultDeliveryProviderId Int?     @map("default_delivery_provider_id")
+  gstPercentage             Float    @default(0) @map("gst_percentage")
+
+  @@map("company_settings")
+}
+
+model GeneralSetting {
+  id                      Int      @id @default(autoincrement())
+  inventorySimpleMode     Boolean  @default(false) @map("inventory_simple_mode")
+  autoGenCategoryCode     Boolean  @default(false) @map("auto_gen_category_code")
+  autoGenBrandCode        Boolean  @default(false) @map("auto_gen_brand_code")
+  autoGenProductCode      Boolean  @default(false) @map("auto_gen_product_code")
+  autoGenPromotionCode    Boolean  @default(false) @map("auto_gen_promotion_code")
+  autoGenVendorCode       Boolean  @default(false) @map("auto_gen_vendor_code")
+  autoGenPOCode           Boolean  @default(false) @map("auto_gen_po_code")
+  autoGenLocationCode     Boolean  @default(false) @map("auto_gen_location_code")
+  createdAt               DateTime @default(now()) @map("created_at")
+  updatedAt               DateTime @updatedAt @map("updated_at")
+  advancedStockManagement Boolean  @default(false) @map("advanced_stock_management")
+  autoGenSACode           Boolean  @default(false) @map("auto_gen_sa_code")
+  enableOrderStatusChange Boolean  @default(true) @map("enable_order_status_change")
+
+  @@map("general_setting")
+}
+
+model DeliveryProvider {
+  id          Int      @id @default(autoincrement())
+  name        String   @unique
+  displayName String   @map("display_name")
+  type        String
+  apiKey      String?  @map("api_key")
+  enabled     Boolean  @default(false)
+  settings    Json     @default("{}")
+  createdAt   DateTime @default(now()) @map("created_at")
+  updatedAt   DateTime @updatedAt @map("updated_at")
+
+  @@map("delivery_providers")
+}
+
+model WholesalePrice {
+  id           Int      @id @default(autoincrement())
+  productId    Int      @map("product_id")
+  sku          String
+  location     String
+  uom          String
+  uomType      UOMType  @map("uom_type")
+  quantity     Int
+  sellingPrice Float    @map("selling_price")
+  createdBy    Int      @map("created_by")
+  updatedBy    Int      @map("updated_by")
+  createdAt    DateTime @default(now()) @map("created_at")
+  updatedAt    DateTime @updatedAt @map("updated_at")
+  isDefault    Boolean  @default(false)
+
+  @@map("whole_sale_prices")
+}
+
+model Cart {
+  id              Int         @id @default(autoincrement())
+  userPhone       String      @map("user_phone")
+  expiresAt       DateTime?   @map("expires_at")
+  createdAt       DateTime    @default(now()) @map("created_at")
+  updatedAt       DateTime    @updatedAt @map("updated_at")
+  deliveryFee     Float       @default(0) @map("delivery_fee")
+  deliveryPincode String?     @map("delivery_pincode")
+  deliveryType    String?     @map("delivery_type")
+  pickupSlotId    Int?        @map("pickup_slot_id")
+  cartItems       CartItem[]
+  pickupSlot      PickupSlot? @relation(fields: [pickupSlotId], references: [id])
+
+  @@map("carts")
+}
+
+model CartItem {
+  id              Int      @id @default(autoincrement())
+  cartId          Int      @map("cart_id")
+  productId       Int      @map("product_id")
+  quantity        Int      @default(1)
+  priceAtAddition Float    @map("price_at_addition")
+  createdAt       DateTime @default(now()) @map("created_at")
+  updatedAt       DateTime @updatedAt @map("updated_at")
+  cart            Cart     @relation(fields: [cartId], references: [id], onDelete: Cascade)
+  product         Product  @relation(fields: [productId], references: [id], onDelete: Cascade)
+
+  @@unique([cartId, productId])
+  @@map("cart_items")
+}
+
+model StockMovement {
+  id          Int               @id @default(autoincrement())
+  sku         String
+  locationId  Int?              @map("location_id")
+  qoh         Int               @default(0)
+  reserveQty  Int               @default(0) @map("reserve_qty")
+  phisicalQty Int               @default(0) @map("phisical_qty")
+  type        StockMovementType
+  createdAt   DateTime          @default(now()) @map("created_at")
+  updatedAt   DateTime          @updatedAt @map("updated_at")
+  createdBy   Int?              @map("created_by")
+  updatedBy   Int?              @map("updated_by")
+  productId   Int?              @map("product_id")
+  location    Location?         @relation(fields: [locationId], references: [id])
+  product     Product?          @relation(fields: [productId], references: [id])
+
+  @@map("stock_movements")
+}
+
+model DeliveryCharge {
+  id        Int      @id @default(autoincrement())
+  pincodes  String
+  amount    Float
+  createdAt DateTime @default(now()) @map("created_at")
+  updatedAt DateTime @updatedAt @map("updated_at")
+
+  @@map("delivery_charges")
+}
+
+model ImageUpload {
+  id          Int      @id @default(autoincrement())
+  type        String
+  referenceId Int      @map("reference_id")
+  path        String
+  sizeType    String   @map("size_type")
+  createdAt   DateTime @default(now()) @map("created_at")
+
+  @@index([type, referenceId])
+  @@map("image_uploads")
+}
+
+model PickupSlot {
+  id        Int      @id @default(autoincrement())
+  slot      String
+  isActive  Boolean  @default(true) @map("is_active")
+  createdAt DateTime @default(now()) @map("created_at")
+  updatedAt DateTime @updatedAt @map("updated_at")
+  Cart      Cart[]
+  Order     Order[]
+
+  @@map("pickup_slots")
+}
+
+enum OrderState {
+  CREATED
+  PAYMENT_CONFIRMED
+  ACCEPTED
+  PACKER_ASSIGNED
+  PACKING_IN_PROGRESS
+  PACKED
+  DELIVERY_REQUESTED
+  OUT_FOR_DELIVERY
+  DELIVERED
+  SETTLED
+  DECLINED
+  CANCELLED
+  REFUNDED
+  DELIVERY_FAILED
+  CONFIRMED
+  PREPARING
+  READY
+  COMPLETED
+}
+
+enum PaymentMode {
+  PAYNOW
+  CARD
+  CASH
+}
+
+enum PaymentStatus {
+  PENDING
+  COMPLETED
+  FAILED
+  REFUNDED
+}
+
+enum RefundType {
+  AUTO
+  MANUAL
+}
+
+enum RefundStatus {
+  PENDING
+  APPROVED
+  COMPLETED
+  REJECTED
+}
+
+enum PromotionType {
+  BOGO
+  PERCENTAGE_DISCOUNT
+  FIXED_DISCOUNT
+  FREE_DELIVERY
+}
+
+enum PromotionStatus {
+  ACTIVE
+  INACTIVE
+  SCHEDULED
+  EXPIRED
+}
+
+enum PromotionApplicability {
+  SPECIFIC_PRODUCTS
+  CATEGORY
+  BRAND
+  ALL_PRODUCTS
+  ORDER_TOTAL
+}
+
+enum EntityStatus {
+  ACTIVE
+  INACTIVE
+}
+
+enum GstType {
+  INCLUSIVE
+  EXCLUSIVE
+  NONE
+}
+
+enum SAStatus {
+  OPEN
+  HOLD
+}
+
+enum StockAdjustmentType {
+  ADD
+  DEDUCT
+}
+
+enum SettlementStatus {
+  PENDING
+  COMPLETED
+}
+
+enum POStatus {
+  OPEN
+  HOLD
+}
+
+enum UOM {
+  KG
+  G
+  PCS
+  PKT
+  BOX
+  CTN
+  SET
+}
+
+enum UOMType {
+  ONE_X_ONE         @map("1*1")
+  ONE_X_FIVE        @map("1*5")
+  ONE_X_TEN         @map("1*10")
+  ONE_X_TWELVE      @map("1*12")
+  ONE_X_TWENTY      @map("1*20")
+  ONE_X_TWENTY_FOUR @map("1*24")
+  ONE_X_THIRTY      @map("1*30")
+  ONE_X_FIFTY       @map("1*50")
+}
+
+enum StockMovementType {
+  PI
+  SI
+  SR
+  SC
+  SA
+}
